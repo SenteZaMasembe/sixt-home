@@ -1,0 +1,17 @@
+{
+  "name": "SixT Home",
+  "short_name": "SixT Home",
+  "description": "Inventory, outgoings and spending for number 60.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1f6b5c",
+  "theme_color": "#1f6b5c",
+  "lang": "en-GB",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
