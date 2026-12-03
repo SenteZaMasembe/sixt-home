@@ -150,6 +150,20 @@ textarea{resize:vertical}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .fields .full{grid-column:1/-1}
 .fields label{display:grid;gap:4px;font-size:.8rem;color:var(--muted);font-weight:500;min-width:0}
+.filefield{display:grid;gap:6px}.filefield .ff-l{font-size:.8rem;color:var(--muted);font-weight:500}
+.ff-row{display:flex;gap:8px;flex-wrap:wrap}.ff-row .btn{flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.fields label.ff-pick{display:inline-flex;font-size:inherit;color:var(--fg);font-weight:600;cursor:pointer}
+.ff-pick input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.cam-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ocr{border:1px dashed var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}
+.ocr .ocr-h{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.ocr .ocr-s{font-size:.82rem;color:var(--muted)}
+.ocr-list{display:grid;gap:6px}
+.ocr-item{display:grid;grid-template-columns:auto 1fr 84px auto;gap:6px;align-items:center}
+.ocr-item input[type=checkbox]{width:20px;height:20px}
+.ocr-item .x{background:none;border:0;color:var(--muted);font-size:1.1rem;cursor:pointer;padding:4px 6px}
+.items-d{margin-top:6px;font-size:.86rem}.items-d summary{cursor:pointer;color:var(--accent);font-weight:600}
+.items-d ul{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:2px}.items-d li{display:flex;justify-content:space-between;gap:10px}
 .check{display:flex!important;align-items:center;gap:8px;grid-template-columns:none}
 .check input{width:auto}
 .actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
@@ -462,6 +476,7 @@ const AREA_ICONS={
   tin:'<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/><path d="M5 10.5c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
   borrow:'<path d="M7 17L17 7M9 7h8v8"/>',
   bank:'<path d="M3 10l9-6 9 6M5 10v8M19 10v8M9.5 10v8M14.5 10v8M3 20h18"/>',
+  camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   wifi:'<path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2"/>'
 };
 const ICON_CHOICES=["box","medicine","shed","loft","tools","garden","kitchen","clothes","car"];
@@ -656,6 +671,16 @@ const root=document.getElementById("sheet-root");
 function closeSheet(){root.replaceChildren(); fab.focus({preventScroll:true});}
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&root.firstChild)closeSheet()});
 function field(label,input,full){return el("label",{class:full?"full":null},label,input)}
+/* file field with a "Take photo" button that opens the phone camera straight away */
+function fileField(label,file){
+  const cam=el("input",{type:"file",accept:"image/*",capture:"environment",hidden:true,"aria-hidden":"true",tabindex:"-1"});
+  cam.addEventListener("change",()=>{ const f=cam.files[0]; if(!f) return;
+    try{ const dt=new DataTransfer(); dt.items.add(new File([f],f.name&&f.name!=="image.jpg"?f.name:"receipt-photo.jpg",{type:f.type||"image/jpeg"})); file.files=dt.files; }catch(e){ file._camFile=f; }
+    cam.value=""; file.dispatchEvent(new Event("change")); });
+  return el("div",{class:"full filefield"},el("span",{class:"ff-l",text:label}),
+    el("div",{class:"ff-row"},el("button",{type:"button",class:"btn primary cam-btn",onclick:()=>cam.click()},iconSvg("camera"),"Take photo"),el("label",{class:"btn ff-pick"},"Choose file",file)),cam);
+}
+const pickedFile=f=>f.files[0]||f._camFile||null;
 function sel(id,opts,val){return el("select",{id},opts.map(o=>Array.isArray(o)?el("option",{value:o[0],text:o[1],selected:o[0]===val}):el("option",{value:o,text:o,selected:o===val})))}
 function inp(id,attrs){return el("input",{id,...attrs})}
 function sheet(title,fields,onSave,onDelete){
@@ -727,7 +752,7 @@ function medForm(i){ i=i||{}; const areas=areaList().filter(isMedArea); const cu
   const file=el("input",{id:"f-receipt",type:"file",accept:"image/*,application/pdf"});
   const prev=el("div",{class:"receipt-prev"});
   function showPrev(){ prev.replaceChildren(); const has=(i.receiptId||i.receiptData)&&!removeReceipt;
-    if(file.files[0]){ prev.append(el("span",{class:"m",text:"New receipt: "+file.files[0].name})); return; }
+    if(pickedFile(file)){ prev.append(el("span",{class:"m",text:"New receipt: "+pickedFile(file).name})); return; }
     if(!has) return;
     if(String(i.receiptType).startsWith("image/")) prev.append(el("img",{src:receiptUrl(i),alt:"Current receipt",onclick:()=>openReceipt(i)}));
     prev.append(el("button",{type:"button",class:"btn small",text:"View",onclick:()=>openReceipt(i)}),el("button",{type:"button",class:"btn small danger",text:"Remove",onclick:()=>{removeReceipt=true;showPrev()}})); }
@@ -740,14 +765,14 @@ function medForm(i){ i=i||{}; const areas=areaList().filter(isMedArea); const cu
     el("div",{class:"full fl opt",text:"Optional"}),
     field("Bought by",inp("f-by",{value:i.boughtBy||"",placeholder:"Who bought it"})),
     field("Cost (£)",inp("f-cost",{inputmode:"decimal",value:i.cost??"",placeholder:"0.00"})),
-    field("Receipt (photo or PDF)",file,true),
+    fileField("Receipt (photo or PDF)",file),
     el("div",{class:"full"},prev),
     areas.length>1?field("Area",sel("f-room",areas,cur),true):null
   ].filter(Boolean),async()=>{
     const data={name:need(v("f-name"),"Enter the name of the drug."),qty:Math.max(0,parseInt(v("f-qty"))||0),expiry:need(v("f-exp"),"Enter the expiry date."),
       notes:document.getElementById("f-notes").value.trim(),boughtBy:v("f-by"),cost:v("f-cost")?num(v("f-cost")):null,
       room:areas.length>1?v("f-room"):cur,category:"Medicine"};
-    if(file.files[0]){ toast("Saving receipt…"); Object.assign(data,await saveReceipt(file.files[0])); }
+    if(pickedFile(file)){ toast("Saving receipt…"); Object.assign(data,await saveReceipt(pickedFile(file))); }
     else if(removeReceipt){ Object.assign(data,{receiptId:null,receiptData:null,receiptType:null,receiptName:null}); }
     if(i.id){ data.example=false; await store.update("inventory",i.id,data);} else await store.add("inventory",data);
   }, i.id?()=>store.remove("inventory",i.id):null);
@@ -893,6 +918,72 @@ function renderEmFood(){
       el("div",{class:"t"},i.name||"Untitled"," ",ex?pill(ex.cls,ex.t):null),meta?el("div",{class:"m",text:meta}):null),
       el("div",{class:"amt"},i.cost?money(i.cost):"",el("div",{class:"m",text:"× "+(Number(i.qty)||0)}))); })));
 }
+/* ---------- receipt reader (Food): reads the receipt photo on the phone, no data leaves the device ---------- */
+let ocrLib=null;
+function loadOcr(){ if(ocrLib) return ocrLib;
+  ocrLib=new Promise((res,rej)=>{ if(window.Tesseract) return res(window.Tesseract);
+    const sc=document.createElement("script"); sc.src=new URL("ocr/tesseract.min.js",location.href).href; sc.onload=()=>window.Tesseract?res(window.Tesseract):rej(new Error("ocr")); sc.onerror=()=>{ocrLib=null;rej(new Error("ocr"))}; document.head.append(sc); });
+  return ocrLib; }
+/* make the photo easier to read: enlarge small photos, greyscale, stretch contrast */
+function prepReceipt(src){ return new Promise((res,rej)=>{ const im=new Image(); const u=src instanceof Blob?URL.createObjectURL(src):src; im.crossOrigin="anonymous";
+  im.onload=()=>{ const k=Math.max(1,Math.min(2.5,1800/im.width)), k2=Math.min(k,3000/Math.max(im.width,im.height));
+    const c=document.createElement("canvas"); c.width=Math.round(im.width*k2); c.height=Math.round(im.height*k2); const g=c.getContext("2d");
+    g.imageSmoothingQuality="high"; g.drawImage(im,0,0,c.width,c.height);
+    try{ const d=g.getImageData(0,0,c.width,c.height), a=d.data; let lo=255,hi=0; const L=new Uint8ClampedArray(a.length/4);
+      for(let i=0,j=0;i<a.length;i+=4,j++){ const y=.299*a[i]+.587*a[i+1]+.114*a[i+2]; L[j]=y; if(y<lo)lo=y; if(y>hi)hi=y; }
+      const r=Math.max(1,hi-lo); for(let i=0,j=0;i<a.length;i+=4,j++){ const y=(L[j]-lo)*255/r; a[i]=a[i+1]=a[i+2]=y; } g.putImageData(d,0,0); }catch(e){}
+    if(src instanceof Blob) URL.revokeObjectURL(u); res(c); };
+  im.onerror=()=>{ if(src instanceof Blob) URL.revokeObjectURL(u); rej(new Error("image")); }; im.src=u; }); }
+async function readReceipt(img,onProgress){
+  const T=await loadOcr(); img=await prepReceipt(img).catch(()=>img); const base=new URL("ocr/",location.href).href;
+  const w=await T.createWorker("eng",1,{workerPath:base+"worker.min.js",corePath:base,langPath:base,workerBlobURL:false,
+    logger:m=>{ if(m.status==="recognizing text") onProgress(Math.round(m.progress*100)); }});
+  try{ const {data}=await w.recognize(img); return data.text; } finally{ w.terminate(); }
+}
+function parseReceipt(text){
+  const items=[]; let total=null;
+  const skip=/\b(change|cash|card|visa|master\s*card|debit|credit|contactless|tendered|paid|payment|vat|tax|points|clubcard points|nectar points|auth|merchant|terminal|tel|phone|www|receipt|thank)\b/i;
+  const tot=/(total|balance|to pay|amount due)/i;
+  for(let raw of String(text).split(/\n/)){
+    const l=raw.replace(/[|]/g," ").replace(/\s+/g," ").trim(); if(!l) continue;
+    const m=l.match(/(-)?\s?£?\s?(\d{1,4})\s?[.,]\s?(\d{2})\s?(-)?\s?[A-Z*]?[^\w£]*$/); if(!m) continue;
+    let val=Number(m[2]+"."+m[3]); if(m[1]||m[4]) val=-val;
+    let name=l.slice(0,m.index).replace(/[£*:.\-\s]+$/,"").replace(/^\d+\s?[xX]\s?/,"").replace(/\s?@\s?£?\d+[.,]\d{2}$/,"").trim();
+    if(tot.test(name)){ if(!/sub\s?-?total/i.test(name)) total=Math.abs(val); continue; }
+    if(skip.test(name)) continue;
+    if(!/[a-z]{2}/i.test(name)) continue;
+    name=name.replace(/\s{2,}/g," ").slice(0,60);
+    items.push({name,price:val});
+  }
+  return {items,total};
+}
+function ocrPanel(rf,existing){
+  let rows=(existing||[]).map(x=>({...x,on:true}));
+  const status=el("div",{class:"ocr-s"}), list=el("div",{class:"ocr-list"}), sum=el("div",{class:"ocr-s"});
+  const btn=el("button",{type:"button",class:"btn small",text:rows.length?"Read again":"Read items from receipt"});
+  function draw(){ list.replaceChildren(...rows.map((r,i)=>el("div",{class:"ocr-item"},
+      el("input",{type:"checkbox",checked:r.on,"aria-label":"Keep "+r.name,onchange:e=>{r.on=e.target.checked;tally()}}),
+      el("input",{value:r.name,"aria-label":"Item name",oninput:e=>{r.name=e.target.value}}),
+      el("input",{value:Number(r.price).toFixed(2),inputmode:"decimal","aria-label":"Price",oninput:e=>{r.price=num(e.target.value);tally()}}),
+      el("button",{type:"button",class:"x","aria-label":"Remove "+r.name,text:"×",onclick:()=>{rows.splice(i,1);draw()}}))),
+      rows.length?el("button",{type:"button",class:"btn small",text:"+ Add a line",onclick:()=>{rows.push({name:"",price:0,on:true});draw()}}):null); tally(); }
+  let found=null;
+  function tally(){ const t=rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0);
+    sum.textContent=rows.length?"Items add up to "+money(t)+(found!=null?" · receipt total "+money(found)+(Math.abs(t-found)>0.009?". "+money(Math.abs(t-found))+" doesn't match, so check the prices or add a missed line.":". All matched."):""):""; }
+  btn.addEventListener("click",async()=>{
+    const img=rf.image(); if(!img){ toast("Take a photo of the receipt first."); return; }
+    btn.disabled=true; status.textContent="Loading the receipt reader…";
+    try{ const text=await readReceipt(img,p=>{status.textContent="Reading the receipt… "+p+"%"});
+      const r=parseReceipt(text); found=r.total; rows=r.items.map(x=>({...x,on:true}));
+      status.textContent=rows.length?"Found "+rows.length+" items. Check them, untick anything wrong, then Save.":"Couldn't find any items. Try a flatter, brighter photo.";
+      const amt=document.getElementById("f-amt"); if(amt&&!amt.value&&(found!=null||rows.length)) amt.value=(found!=null?found:rows.reduce((n,x)=>n+x.price,0)).toFixed(2);
+      draw();
+    }catch(e){ status.textContent=navigator.onLine?"The receipt reader couldn't start here.":"The receipt reader needs signal the first time you use it."; }
+    btn.disabled=false; btn.textContent="Read again"; });
+  draw();
+  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items on the receipt (optional)"}),btn),status,list,sum),
+    items:()=>rows.filter(r=>r.on&&String(r.name).trim()).map(r=>({name:String(r.name).trim(),price:Number(r.price)||0}))};
+}
 /* ---------- outgoings: gas, electricity, council tax, food, rent, broadband — bill (photo, PDF or screenshot) and who paid what ---------- */
 const OG={
   electricity:{name:"Electricity",icon:"bolt",noun:"electricity bill",add:"Add electricity bill"},
@@ -930,6 +1021,8 @@ function renderOutgoing(k){
     return el("div",{class:"row"},el("div",{class:"main"},
       el("div",{class:"t",role:"button",tabindex:"0",onclick:()=>ogBillForm(k,b),onkeydown:e=>{if(e.key==="Enter")ogBillForm(k,b)}},b.period||fmtDate(b.date)," ",st," ",has?pill("n",k==="food"?"Receipt":"Bill attached"):null),
       el("div",{class:"m",text:[(k==="food"?"":"Dated ")+fmtDate(b.date),b.due?"due "+fmtDate(b.due):null,b.notes].filter(Boolean).join(" · ")}),
+      Array.isArray(b.items)&&b.items.length?el("details",{class:"items-d"},el("summary",{text:b.items.length+(b.items.length===1?" item":" items")+" on the receipt"}),
+        el("ul",null,b.items.map(it=>el("li",null,el("span",{text:it.name}),el("span",{text:money(it.price)}))))):null,
       b.pays.length?el("div",{class:"pays"},b.pays.map(p=>el("button",{class:"pay",onclick:()=>ogPayForm(k,b,p),"aria-label":"Edit payment by "+(p.who||"someone")},(p.who||"Someone")+" paid "+money(p.amount)+" on "+fmtDate(p.date)))):null,
       el("div",{class:"row-actions"},b.left>0?el("button",{class:"btn small primary",onclick:()=>ogPayForm(k,b),text:"Add payment"}):null,
         has?el("button",{class:"btn small",onclick:()=>openReceipt(b),text:k==="food"?"View receipt":"View bill"}):null,
@@ -938,9 +1031,10 @@ function renderOutgoing(k){
   })));
 }
 function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file||o.name+" bill (photo, PDF or screenshot)");
-  const isNew=!b.id;
+  const isNew=!b.id; const ocr=k==="food"?ocrPanel(rf,b.items):null;
   sheet(isNew?o.add:"Edit "+o.noun,[
     ...rf.nodes,
+    ocr?ocr.node:null,
     field(o.amt||"Amount (£)",inp("f-amt",{required:true,inputmode:"decimal",value:b.amount??"",placeholder:"0.00"})),
     field(o.date||"Bill date",inp("f-date",{type:"date",value:b.date||iso(today())})),
     field(o.period||"Period covered",inp("f-period",{value:b.period||"",placeholder:k==="food"?"e.g. Weekly shop":k==="other"?"e.g. TV licence, insurance":"e.g. December 2026"})),
@@ -951,7 +1045,7 @@ function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file
     isNew?field("Amount they paid (£)",inp("f-paid",{inputmode:"decimal",placeholder:"All of it if blank"})):null,
     isNew?field("Paid on",inp("f-paydate",{type:"date",value:iso(today())})):null
   ].filter(Boolean),async()=>{
-    const data={kind:k,type:"bill",amount:need(num(v("f-amt")),"Enter the amount."),date:v("f-date")||iso(today()),period:v("f-period"),due:k==="food"?"":v("f-due"),notes:v("f-notes")};
+    const data={kind:k,type:"bill",...(ocr?{items:ocr.items()}:{}),amount:need(num(v("f-amt")),"Enter the amount."),date:v("f-date")||iso(today()),period:v("f-period"),due:k==="food"?"":v("f-due"),notes:v("f-notes")};
     const who=isNew?v("f-who"):"", paid=isNew&&v("f-paid")?num(v("f-paid")):data.amount;
     if(isNew&&!who&&v("f-paid")) throw vErr("Say who paid, or clear the amount paid.");
     await rf.apply(data);
@@ -976,13 +1070,14 @@ function ogPayForm(k,b,p){ p=p||{};
 }
 function receiptField(rec,label){
   let remove=false; const file=el("input",{id:"f-receipt",type:"file",accept:"image/*,application/pdf"}); const prev=el("div",{class:"receipt-prev"});
-  function show(){ prev.replaceChildren(); if(file.files[0]){ prev.append(el("span",{class:"m",text:"New file: "+file.files[0].name})); return; }
+  function show(){ prev.replaceChildren(); const nf=pickedFile(file); if(nf){ if(nf.type.startsWith("image/")){ const u=URL.createObjectURL(nf); prev.append(el("img",{src:u,alt:"New receipt"})); } prev.append(el("span",{class:"m",text:"New file: "+nf.name})); return; }
     if(!(rec.receiptId||rec.receiptData)||remove) return;
     if(String(rec.receiptType).startsWith("image/")) prev.append(el("img",{src:receiptUrl(rec),alt:"Current receipt",onclick:()=>openReceipt(rec)}));
     prev.append(el("button",{type:"button",class:"btn small",text:"View",onclick:()=>openReceipt(rec)}),el("button",{type:"button",class:"btn small danger",text:"Remove",onclick:()=>{remove=true;show()}})); }
   file.addEventListener("change",show);
-  return {nodes:[field(label||"Picture of the receipt",file,true),el("div",{class:"full"},prev)],show,
-    async apply(data){ if(file.files[0]){ toast("Saving receipt…"); Object.assign(data,await saveReceipt(file.files[0])); } else if(remove) Object.assign(data,{receiptId:null,receiptData:null,receiptType:null,receiptName:null}); }};
+  return {nodes:[fileField(label||"Picture of the receipt",file),el("div",{class:"full"},prev)],show,file,
+    image(){ const nf=pickedFile(file); if(nf) return nf.type.startsWith("image/")?nf:null; return !remove&&(rec.receiptId||rec.receiptData)&&String(rec.receiptType).startsWith("image/")?receiptUrl(rec):null; },
+    async apply(data){ if(pickedFile(file)){ toast("Saving receipt…"); Object.assign(data,await saveReceipt(pickedFile(file))); } else if(remove) Object.assign(data,{receiptId:null,receiptData:null,receiptType:null,receiptName:null}); }};
 }
 function billForm(b){ b=b||{};
   sheet(b.id?"Edit bill":"Add bill",[
