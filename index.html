@@ -962,21 +962,30 @@ function prepReceipt(src){ return new Promise((res,rej)=>{ const im=new Image();
     g.imageSmoothingQuality="high"; g.drawImage(im,0,0,c.width,c.height);
     try{ const d=g.getImageData(0,0,c.width,c.height), a=d.data; let lo=255,hi=0; const L=new Uint8ClampedArray(a.length/4);
       for(let i=0,j=0;i<a.length;i+=4,j++){ const y=.299*a[i]+.587*a[i+1]+.114*a[i+2]; L[j]=y; if(y<lo)lo=y; if(y>hi)hi=y; }
-      const r=Math.max(1,hi-lo); for(let i=0,j=0;i<a.length;i+=4,j++){ const y=(L[j]-lo)*255/r; a[i]=a[i+1]=a[i+2]=y; } g.putImageData(d,0,0); }catch(e){}
+      for(let i=0,j=0;i<a.length;i+=4,j++){ a[i]=a[i+1]=a[i+2]=L[j]; } g.putImageData(d,0,0); }catch(e){}
     if(src instanceof Blob) URL.revokeObjectURL(u); res(c); };
   im.onerror=()=>{ if(src instanceof Blob) URL.revokeObjectURL(u); rej(new Error("image")); }; im.src=u; }); }
 async function readReceipt(img,onProgress){
   const T=await loadOcr(); img=await prepReceipt(img).catch(()=>img); const base=new URL("ocr/",location.href).href;
   const w=await T.createWorker("eng",1,{workerPath:base+"worker.min.js",corePath:base,langPath:base,workerBlobURL:false,
     logger:m=>{ if(m.status==="recognizing text") onProgress(Math.round(m.progress*100)); }});
-  try{ const {data}=await w.recognize(img); return data.text; } finally{ w.terminate(); }
+  try{
+    // receipts have names on the left and prices far right: read the page as one block so each name keeps its price
+    await w.setParameters({tessedit_pageseg_mode:"6",preserve_interword_spaces:"1"});
+    let best=(await w.recognize(img)).data.text;
+    if(parseReceipt(best).items.length<2){ onProgress&&onProgress(0,"Trying another way…");
+      await w.setParameters({tessedit_pageseg_mode:"4"}); const t=(await w.recognize(img)).data.text;
+      if(parseReceipt(t).items.length>parseReceipt(best).items.length) best=t; }
+    return best;
+  } finally{ w.terminate(); }
 }
 function parseReceipt(text){
   const items=[]; let total=null;
   const skip=/\b(change|cash|card|visa|master\s*card|debit|credit|contactless|tendered|paid|payment|vat|tax|points|clubcard points|nectar points|auth|merchant|terminal|tel|phone|www|receipt|thank)\b/i;
   const tot=/(total|balance|to pay|amount due)/i;
   for(let raw of String(text).split(/\n/)){
-    const l=raw.replace(/[|]/g," ").replace(/\s+/g," ").trim(); if(!l) continue;
+    let l=raw.replace(/[|]/g," ").replace(/\s+/g," ").trim(); if(!l) continue;
+    l=l.replace(/£\s?(\d{1,2})(\d{2})(\s?[A-Z*]?[^\w£]*)$/,"£$1.$2$3");
     const m=l.match(/(-)?\s?£?\s?(\d{1,4})\s?[.,]\s?(\d{2})\s?(-)?\s?[A-Z*]?[^\w£]*$/); if(!m) continue;
     let val=Number(m[2]+"."+m[3]); if(m[1]||m[4]) val=-val;
     let name=l.slice(0,m.index).replace(/[£*:.\-\s]+$/,"").replace(/^\d+\s?[xX]\s?/,"").replace(/\s?@\s?£?\d+[.,]\d{2}$/,"").trim();
@@ -998,21 +1007,24 @@ function ocrPanel(rf,existing){
       el("input",{value:Number(r.price).toFixed(2),inputmode:"decimal","aria-label":"Price",oninput:e=>{r.price=num(e.target.value);tally()}}),
       el("button",{type:"button",class:"x","aria-label":"Remove "+r.name,text:"×",onclick:()=>{rows.splice(i,1);draw()}}))),
       ...(rows.length?[el("button",{type:"button",class:"btn small",text:"+ Add a line",onclick:()=>{rows.push({name:"",price:0,on:true});draw()}})]:[])); tally(); }
-  let found=null;
+  let found=null, lastText="";
+  const rawPre=el("pre",{style:"white-space:pre-wrap;font-size:.75rem;max-height:200px;overflow:auto;margin:6px 0 0"});
+  const raw=el("details",{class:"items-d",hidden:true},el("summary",{text:"Show what it read"}),rawPre);
   function tally(){ const t=rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0);
     sum.textContent=rows.length?"Items add up to "+money(t)+(found!=null?" · receipt total "+money(found)+(Math.abs(t-found)>0.009?". "+money(Math.abs(t-found))+" doesn't match, so check the prices or add a missed line.":". All matched."):""):""; }
   btn.addEventListener("click",async()=>{
     const img=rf.image(); if(!img){ toast("Take a photo of the receipt first."); return; }
     btn.disabled=true; status.textContent="Loading the receipt reader…";
-    try{ const text=await readReceipt(img,p=>{status.textContent="Reading the receipt… "+p+"%"});
+    try{ const text=await readReceipt(img,(p,msg)=>{status.textContent=msg||("Reading the receipt… "+p+"%")}); lastText=text;
       const r=parseReceipt(text); found=r.total; rows=r.items.map(x=>({...x,on:true}));
-      status.textContent=rows.length?"Found "+rows.length+" items. Check them, untick anything wrong, then Save.":"Couldn't find any items. Try a flatter, brighter photo.";
+      status.textContent=rows.length?"Found "+rows.length+" items. Check them, untick anything wrong, then Save.":"Couldn't find any items. Try a flatter, brighter photo that fills the screen.";
+      raw.hidden=!text.trim(); rawPre.textContent=text.trim();
       const amt=document.getElementById("f-amt"); if(amt&&!amt.value&&(found!=null||rows.length)) amt.value=(found!=null?found:rows.reduce((n,x)=>n+x.price,0)).toFixed(2);
       draw();
     }catch(e){ status.textContent=navigator.onLine?"The receipt reader couldn't start here.":"The receipt reader needs signal the first time you use it."; }
     btn.disabled=false; btn.textContent="Read again"; });
   draw();
-  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items on the receipt (optional)"}),btn),status,list,sum),
+  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items on the receipt (optional)"}),btn),status,list,sum,raw),
     items:()=>rows.filter(r=>r.on&&String(r.name).trim()).map(r=>({name:String(r.name).trim(),price:Number(r.price)||0}))};
 }
 /* ---------- outgoings: gas, electricity, council tax, food, rent, broadband — bill (photo, PDF or screenshot) and who paid what ---------- */
