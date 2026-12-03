@@ -162,6 +162,8 @@ textarea{resize:vertical}
 .ocr-list{display:grid;gap:6px}
 .ocr-item{display:grid;grid-template-columns:auto 1fr 84px auto;gap:6px;align-items:center}
 .ocr-item input[type=checkbox]{width:20px;height:20px}
+.ocr-tools{display:flex;gap:8px;flex-wrap:wrap}.ocr-tools .btn{display:inline-flex;align-items:center;gap:6px}.ocr-tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8}
+.ocr-thumbs{display:flex;gap:8px;flex-wrap:wrap}.ocr-thumb{position:relative}.ocr-thumb img{width:56px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:pointer}.ocr-thumb .x{position:absolute;top:-8px;right:-8px;background:var(--surface);border:1px solid var(--line);border-radius:50%;width:24px;height:24px;padding:0;line-height:1}
 .ocr-item .x{background:none;border:0;color:var(--muted);font-size:1.1rem;cursor:pointer;padding:4px 6px}
 .items-d{margin-top:6px;font-size:.86rem}.items-d summary{cursor:pointer;color:var(--accent);font-weight:600}
 .items-d ul{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:2px}.items-d li{display:flex;justify-content:space-between;gap:10px}
@@ -442,7 +444,7 @@ function useLocal(reason){ if(mode==="cloud") return; mode="local"; for(const c 
 function setSync(t){document.getElementById("sync").textContent=t}
 async function connect(){
   const timer=setTimeout(()=>useLocal("Saved on this device only"),10000);
-  let d=null; try{ d = window.claude && window.claude.use ? await window.claude.use("db") : null; }catch(e){ d=null; }
+  let d=null; if(window.sixtShared){ clearTimeout(timer); d=await window.sixtShared; } else try{ d = window.claude && window.claude.use ? await window.claude.use("db") : null; }catch(e){ d=null; }
   if(!d){ clearTimeout(timer); useLocal(); return; }
   db=d; let first=0;
   for(const c of COLLS){
@@ -955,14 +957,42 @@ function loadOcr(){ if(ocrLib) return ocrLib;
   ocrLib=new Promise((res,rej)=>{ if(window.Tesseract) return res(window.Tesseract);
     const sc=document.createElement("script"); sc.src=new URL("ocr/tesseract.min.js",location.href).href; sc.onload=()=>window.Tesseract?res(window.Tesseract):rej(new Error("ocr")); sc.onerror=()=>{ocrLib=null;rej(new Error("ocr"))}; document.head.append(sc); });
   return ocrLib; }
+/* find the receipt paper in a photo (the large bright area) so hands and background don't confuse the reader */
+function findPaper(im){ const W=im.naturalWidth||im.width, H=im.naturalHeight||im.height, full={x:0,y:0,w:W,h:H};
+  try{ const s=Math.min(1,320/Math.max(W,H)), w=Math.max(1,Math.round(W*s)), h=Math.max(1,Math.round(H*s));
+    const c=document.createElement("canvas"); c.width=w; c.height=h; const g=c.getContext("2d"); g.drawImage(im,0,0,w,h);
+    const d=g.getImageData(0,0,w,h).data, L=new Float32Array(w*h);
+    for(let i=0;i<w*h;i++){ const r=d[i*4],gg=d[i*4+1],b=d[i*4+2], y=.299*r+.587*gg+.114*b, sat=(Math.max(r,gg,b)-Math.min(r,gg,b))/Math.max(1,Math.max(r,gg,b));
+      L[i]=Math.max(0,Math.min(255,y*(1-sat))); }   // paper is bright and pale; skin and furniture are darker or more colourful
+    const otsu=vals=>{ const hs=new Array(256).fill(0); let n=0; for(const v of vals){hs[v|0]++;n++;} let sum=0; for(let t=0;t<256;t++) sum+=t*hs[t];
+      let sB=0,wB=0,best=0,th=0; for(let t=0;t<256;t++){ wB+=hs[t]; if(!wB) continue; const wF=n-wB; if(!wF) break; sB+=t*hs[t]; const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF); if(v>best){best=v;th=t;} } return th; };
+    const t1=otsu(L), hi=L.filter(v=>v>t1), t2=hi.length>50?otsu(hi):t1, th=(t1+t2)/2;
+    const col=new Array(w).fill(0); for(let y=0;y<h;y++) for(let x=0;x<w;x++) if(L[y*w+x]>th) col[x]++;
+    const run=(arr,n,frac)=>{ let best=[0,-1,-1],st=-1,last=-9; arr.forEach((v,i)=>{ if(v>n*frac){ if(st<0||i-last>3) st=i; last=i; if(last-st>best[0]) best=[last-st,st,last]; } }); return [best[1],best[2]]; };
+    const [x0,x1]=run(col,h,.35); if(x0<0) return full;
+    const row=new Array(h).fill(0); for(let y=0;y<h;y++) for(let x=x0;x<=x1;x++) if(L[y*w+x]>th) row[y]++;
+    const [y0,y1]=run(row,x1-x0+1,.4); if(y0<0) return full;
+    const bw=x1-x0+1, bh=y1-y0+1; if(bw*bh<w*h*.06||bw*bh>w*h*.92) return full;   // not clearly a receipt: use the whole photo
+    const mx=.08, my=.06; const X=Math.max(0,(x0/w-mx)*W), Y=Math.max(0,(y0/h-my)*H);
+    return {x:X,y:Y,w:Math.min(W-X,(bw/w+2*mx)*W),h:Math.min(H-Y,(bh/h+2*my)*H)};
+  }catch(e){ return full; } }
 /* make the photo easier to read: enlarge small photos, greyscale, stretch contrast */
 function prepReceipt(src){ return new Promise((res,rej)=>{ const im=new Image(); const u=src instanceof Blob?URL.createObjectURL(src):src; im.crossOrigin="anonymous";
-  im.onload=()=>{ const k=Math.max(1,Math.min(2.5,1800/im.width)), k2=Math.min(k,3000/Math.max(im.width,im.height));
-    const c=document.createElement("canvas"); c.width=Math.round(im.width*k2); c.height=Math.round(im.height*k2); const g=c.getContext("2d");
-    g.imageSmoothingQuality="high"; g.drawImage(im,0,0,c.width,c.height);
+  im.onload=()=>{ const box=findPaper(im);
+    const k=Math.max(1,Math.min(2.5,1800/box.w)), k2=Math.min(k,3000/Math.max(box.w,box.h));
+    const c=document.createElement("canvas"); c.width=Math.round(box.w*k2); c.height=Math.round(box.h*k2); const g=c.getContext("2d");
+    g.imageSmoothingQuality="high"; g.drawImage(im,box.x,box.y,box.w,box.h,0,0,c.width,c.height);
     try{ const d=g.getImageData(0,0,c.width,c.height), a=d.data; let lo=255,hi=0; const L=new Uint8ClampedArray(a.length/4);
       for(let i=0,j=0;i<a.length;i+=4,j++){ const y=.299*a[i]+.587*a[i+1]+.114*a[i+2]; L[j]=y; if(y<lo)lo=y; if(y>hi)hi=y; }
-      for(let i=0,j=0;i<a.length;i+=4,j++){ a[i]=a[i+1]=a[i+2]=L[j]; } g.putImageData(d,0,0); }catch(e){}
+      // even out shadows and curved paper: compare each pixel with its neighbourhood (adaptive threshold)
+      const W=c.width,H=c.height,I=new Float64Array((W+1)*(H+1));
+      for(let y=0;y<H;y++){ let rs=0; for(let x=0;x<W;x++){ rs+=L[y*W+x]; I[(y+1)*(W+1)+x+1]=I[y*(W+1)+x+1]+rs; } }
+      const r=Math.max(8,Math.round(Math.min(W,H)/40));
+      for(let y=0;y<H;y++){ const ya=Math.max(0,y-r), yb=Math.min(H,y+r+1);
+        for(let x=0;x<W;x++){ const xa=Math.max(0,x-r), xb=Math.min(W,x+r+1);
+          const mean=(I[yb*(W+1)+xb]-I[ya*(W+1)+xb]-I[yb*(W+1)+xa]+I[ya*(W+1)+xa])/((yb-ya)*(xb-xa));
+          const v=L[y*W+x]<mean*.88?0:255, i=(y*W+x)*4; a[i]=a[i+1]=a[i+2]=v; } }
+      g.putImageData(d,0,0); }catch(e){}
     if(src instanceof Blob) URL.revokeObjectURL(u); res(c); };
   im.onerror=()=>{ if(src instanceof Blob) URL.revokeObjectURL(u); rej(new Error("image")); }; im.src=u; }); }
 async function readReceipt(img,onProgress){
@@ -980,15 +1010,21 @@ async function readReceipt(img,onProgress){
   } finally{ w.terminate(); }
 }
 function parseReceipt(text){
-  const items=[]; let total=null;
+  const items=[]; let total=null, prevText="";
   const skip=/\b(change|cash|card|visa|master\s*card|debit|credit|contactless|tendered|paid|payment|vat|tax|points|clubcard points|nectar points|auth|merchant|terminal|tel|phone|www|receipt|thank)\b/i;
   const tot=/(total|balance|to pay|amount due)/i;
   for(let raw of String(text).split(/\n/)){
-    let l=raw.replace(/[|]/g," ").replace(/\s+/g," ").trim(); if(!l) continue;
+    let l=raw.replace(/[|“”"»«;:]/g," ").replace(/\s+/g," ").trim(); if(!l) continue;
+    const hasPrice=/\d\s?[.,]\s?\d{2}\s?[A-Z*]?[^\w£]*$/.test(l);
+    if(!hasPrice){ const t=l.replace(/[^A-Za-z ]/g," ").replace(/\s+/g," ").trim(); prevText=/[a-z]{3}/i.test(t)?t:""; }
     l=l.replace(/£\s?(\d{1,2})(\d{2})(\s?[A-Z*]?[^\w£]*)$/,"£$1.$2$3");
     const m=l.match(/(-)?\s?£?\s?(\d{1,4})\s?[.,]\s?(\d{2})\s?(-)?\s?[A-Z*]?[^\w£]*$/); if(!m) continue;
     let val=Number(m[2]+"."+m[3]); if(m[1]||m[4]) val=-val;
-    let name=l.slice(0,m.index).replace(/[£*:.\-\s]+$/,"").replace(/^\d+\s?[xX]\s?/,"").replace(/\s?@\s?£?\d+[.,]\d{2}$/,"").trim();
+    let before=l.slice(0,m.index);
+    // a line of only numbers before the price (weight, quantity, price per kg): the item name is on the line above
+    if(!/[a-z]{3}/i.test(before.replace(/\b(kg|g|ea|each|x)\b/ig,""))&&prevText&&!tot.test(prevText)&&!skip.test(prevText)) { const nums=before.replace(/[^\d.,@x ]/gi," ").replace(/\s+/g," ").trim(); before=prevText+(nums?" ("+nums+")":""); }
+    prevText="";
+    let name=before.replace(/[£*:.\-\s]+$/,"").replace(/^\d+\s?[xX]\s?/,"").replace(/\s?@\s?£?\d+[.,]\d{2}$/,"").trim();
     if(tot.test(name)){ if(!/sub\s?-?total/i.test(name)) total=Math.abs(val); continue; }
     if(skip.test(name)) continue;
     if(!/[a-z]{2}/i.test(name)) continue;
@@ -997,35 +1033,54 @@ function parseReceipt(text){
   }
   return {items,total};
 }
-function ocrPanel(rf,existing){
+function guessShop(text){ for(const raw of String(text).split(/\n/).slice(0,6)){ const t=raw.replace(/[^A-Za-z&'() ]/g," ").replace(/\s+/g," ").trim();
+    if(t.length>=4&&/[A-Za-z]{3}/.test(t)&&!/\b(street|road|london|tel|vat|receipt|www)\b/i.test(t)) return t.replace(/\b\w/g,c=>c.toUpperCase()).replace(/\B\w+/g,w=>w.toLowerCase()).slice(0,40); } return ""; }
+function ocrPanel(rf,existing,extra){
   let rows=(existing||[]).map(x=>({...x,on:true}));
-  const status=el("div",{class:"ocr-s"}), list=el("div",{class:"ocr-list"}), sum=el("div",{class:"ocr-s"});
+  const pages=[];            // extra photos taken with "Capture more"
+  const keptPages=(extra||[]).slice();  // extra photos already saved with this shop
+  const status=el("div",{class:"ocr-s"}), list=el("div",{class:"ocr-list"}), sum=el("div",{class:"ocr-s"}), thumbs=el("div",{class:"ocr-thumbs"});
   const btn=el("button",{type:"button",class:"btn small",text:rows.length?"Read again":"Read items from receipt"});
+  const more=el("input",{type:"file",accept:"image/*",capture:"environment",hidden:true});
+  const moreBtn=el("button",{type:"button",class:"btn small",onclick:()=>more.click()},iconSvg("camera")," Capture more");
+  const addLine=el("button",{type:"button",class:"btn small",text:"+ Add an item",onclick:()=>{rows.push({name:"",price:0,on:true});draw();const ins=list.querySelectorAll(".ocr-item input:not([type=checkbox])");if(ins.length>1)ins[ins.length-2].focus()}});
   function draw(){ list.replaceChildren(...rows.map((r,i)=>el("div",{class:"ocr-item"},
-      el("input",{type:"checkbox",checked:r.on,"aria-label":"Keep "+r.name,onchange:e=>{r.on=e.target.checked;tally()}}),
-      el("input",{value:r.name,"aria-label":"Item name",oninput:e=>{r.name=e.target.value}}),
+      el("input",{type:"checkbox",checked:r.on,"aria-label":"Keep "+(r.name||"item"),onchange:e=>{r.on=e.target.checked;tally()}}),
+      el("input",{value:r.name,placeholder:"Item","aria-label":"Item name",oninput:e=>{r.name=e.target.value}}),
       el("input",{value:Number(r.price).toFixed(2),inputmode:"decimal","aria-label":"Price",oninput:e=>{r.price=num(e.target.value);tally()}}),
-      el("button",{type:"button",class:"x","aria-label":"Remove "+r.name,text:"×",onclick:()=>{rows.splice(i,1);draw()}}))),
-      ...(rows.length?[el("button",{type:"button",class:"btn small",text:"+ Add a line",onclick:()=>{rows.push({name:"",price:0,on:true});draw()}})]:[])); tally(); }
-  let found=null, lastText="";
+      el("button",{type:"button",class:"x","aria-label":"Remove "+(r.name||"item"),text:"×",onclick:()=>{rows.splice(i,1);draw()}})))); tally(); drawThumbs(); }
+  function drawThumbs(){ const all=[...keptPages.map((p,i)=>({src:receiptUrl(p),rm:()=>{keptPages.splice(i,1);drawThumbs()},open:()=>openReceipt(p)})),
+      ...pages.map((f,i)=>({src:URL.createObjectURL(f),rm:()=>{pages.splice(i,1);drawThumbs()}}))];
+    thumbs.replaceChildren(...all.map((p,i)=>el("div",{class:"ocr-thumb"},el("img",{src:p.src,alt:"Extra receipt photo "+(i+2),onclick:p.open||null}),el("button",{type:"button",class:"x","aria-label":"Remove photo "+(i+2),text:"×",onclick:p.rm}))));
+    thumbs.hidden=!all.length; }
+  let found=null;
   const rawPre=el("pre",{style:"white-space:pre-wrap;font-size:.75rem;max-height:200px;overflow:auto;margin:6px 0 0"});
   const raw=el("details",{class:"items-d",hidden:true},el("summary",{text:"Show what it read"}),rawPre);
   function tally(){ const t=rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0);
     sum.textContent=rows.length?"Items add up to "+money(t)+(found!=null?" · receipt total "+money(found)+(Math.abs(t-found)>0.009?". "+money(Math.abs(t-found))+" doesn't match, so check the prices or add a missed line.":". All matched."):""):""; }
-  btn.addEventListener("click",async()=>{
-    const img=rf.image(); if(!img){ toast("Take a photo of the receipt first."); return; }
-    btn.disabled=true; status.textContent="Loading the receipt reader…";
-    try{ const text=await readReceipt(img,(p,msg)=>{status.textContent=msg||("Reading the receipt… "+p+"%")}); lastText=text;
-      const r=parseReceipt(text); found=r.total; rows=r.items.map(x=>({...x,on:true}));
-      status.textContent=rows.length?"Found "+rows.length+" items. Check them, untick anything wrong, then Save.":"Couldn't find any items. Try a flatter, brighter photo that fills the screen.";
-      raw.hidden=!text.trim(); rawPre.textContent=text.trim();
-      const amt=document.getElementById("f-amt"); if(amt&&!amt.value&&(found!=null||rows.length)) amt.value=(found!=null?found:rows.reduce((n,x)=>n+x.price,0)).toFixed(2);
+  async function read(img,append){
+    btn.disabled=moreBtn.disabled=true; status.textContent="Loading the receipt reader…";
+    try{ const text=await readReceipt(img,(p,msg)=>{status.textContent=msg||("Reading "+(append?"the next part":"the receipt")+"… "+p+"%")});
+      const r=parseReceipt(text); if(r.total!=null) found=r.total;
+      let add=r.items.map(x=>({...x,on:true}));
+      if(append){ // drop lines repeated where the photos overlap
+        const key=x=>String(x.name).toLowerCase().replace(/[^a-z0-9]/g,"")+"|"+Number(x.price).toFixed(2), tail=new Set(rows.slice(-6).map(key));
+        let k=0; while(k<add.length&&k<6&&tail.has(key(add[k]))) k++; add=add.slice(k); rows=rows.concat(add); }
+      else rows=add;
+      if(!append){ const shop=document.getElementById("f-shop"); if(shop&&!shop.value){ const g=guessShop(text); if(g) shop.value=g; } }
+      status.textContent=add.length?(append?"Added "+add.length+" more items. ":"Found "+add.length+" items. ")+"Check them, edit or untick anything wrong. Use “Capture more” for the next part of a long receipt.":"Couldn't find any items in that photo. Try a flatter, brighter photo that fills the screen.";
+      raw.hidden=!text.trim(); rawPre.textContent=(rawPre.textContent&&append?rawPre.textContent+"\n\n--- next part ---\n\n":"")+text.trim();
+      const amt=document.getElementById("f-amt"); if(amt&&(!amt.value||amt.dataset.auto==="1")&&(found!=null||rows.length)){ amt.value=(found!=null?found:rows.filter(x=>x.on).reduce((n,x)=>n+x.price,0)).toFixed(2); amt.dataset.auto="1"; }
       draw();
     }catch(e){ status.textContent=navigator.onLine?"The receipt reader couldn't start here.":"The receipt reader needs signal the first time you use it."; }
-    btn.disabled=false; btn.textContent="Read again"; });
+    btn.disabled=moreBtn.disabled=false; btn.textContent="Read again"; }
+  btn.addEventListener("click",()=>{ const img=rf.image(); if(!img){ toast("Take a photo of the receipt first."); return; } found=null; rawPre.textContent=""; read(img,false); });
+  more.addEventListener("change",()=>{ const f=more.files[0]; more.value=""; if(!f) return; pages.push(f); drawThumbs(); read(f,true); });
   draw();
-  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items on the receipt (optional)"}),btn),status,list,sum,raw),
-    items:()=>rows.filter(r=>r.on&&String(r.name).trim()).map(r=>({name:String(r.name).trim(),price:Number(r.price)||0}))};
+  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items on the receipt (optional)"}),btn),
+      status,list,el("div",{class:"ocr-tools"},addLine,moreBtn,more),thumbs,sum,raw),
+    items:()=>rows.filter(r=>r.on&&String(r.name).trim()).map(r=>({name:String(r.name).trim(),price:Number(r.price)||0})),
+    async pages(){ const out=keptPages.slice(); for(const f of pages){ toast("Saving receipt photos…"); out.push(await saveReceipt(f)); } return out; }};
 }
 /* ---------- outgoings: gas, electricity, council tax, food, rent, broadband — bill (photo, PDF or screenshot) and who paid what ---------- */
 const OG={
@@ -1062,22 +1117,24 @@ function renderOutgoing(k){
     const st=b.left<=0?pill("ok","Paid"):b.paid>0?pill(late?"bad":"warn",money(b.left)+" left"):pill(late?"bad":"warn",late?"Overdue":"Unpaid");
     const has=b.receiptId||b.receiptData;
     return el("div",{class:"row"},el("div",{class:"main"},
-      el("div",{class:"t",role:"button",tabindex:"0",onclick:()=>ogBillForm(k,b),onkeydown:e=>{if(e.key==="Enter")ogBillForm(k,b)}},b.period||fmtDate(b.date)," ",st," ",has?pill("n",k==="food"?"Receipt":"Bill attached"):null),
+      el("div",{class:"t",role:"button",tabindex:"0",onclick:()=>ogBillForm(k,b),onkeydown:e=>{if(e.key==="Enter")ogBillForm(k,b)}},(b.shop?b.shop+" · ":"")+(b.period||fmtDate(b.date))," ",st," ",has?pill("n",k==="food"?"Receipt":"Bill attached"):null),
       el("div",{class:"m",text:[(k==="food"?"":"Dated ")+fmtDate(b.date),b.due?"due "+fmtDate(b.due):null,b.notes].filter(Boolean).join(" · ")}),
       Array.isArray(b.items)&&b.items.length?el("details",{class:"items-d"},el("summary",{text:b.items.length+(b.items.length===1?" item":" items")+" on the receipt"}),
         el("ul",null,b.items.map(it=>el("li",null,el("span",{text:it.name}),el("span",{text:money(it.price)}))))):null,
       b.pays.length?el("div",{class:"pays"},b.pays.map(p=>el("button",{class:"pay",onclick:()=>ogPayForm(k,b,p),"aria-label":"Edit payment by "+(p.who||"someone")},(p.who||"Someone")+" paid "+money(p.amount)+" on "+fmtDate(p.date)))):null,
       el("div",{class:"row-actions"},b.left>0?el("button",{class:"btn small primary",onclick:()=>ogPayForm(k,b),text:"Add payment"}):null,
         has?el("button",{class:"btn small",onclick:()=>openReceipt(b),text:k==="food"?"View receipt":"View bill"}):null,
+        ...(Array.isArray(b.pages)?b.pages:[]).map((pg,i)=>el("button",{class:"btn small",onclick:()=>openReceipt(pg),text:"Part "+(i+2)})),
         el("button",{class:"btn small",onclick:()=>ogBillForm(k,b),text:"Edit"}))),
       el("div",{class:"amt",text:money(b.amount)}));
   })));
 }
 function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file||o.name+" bill (photo, PDF or screenshot)");
-  const isNew=!b.id; const ocr=k==="food"?ocrPanel(rf,b.items):null;
+  const isNew=!b.id; const ocr=k==="food"?ocrPanel(rf,b.items,b.pages):null;
   sheet(isNew?o.add:"Edit "+o.noun,[
     ...rf.nodes,
     ocr?ocr.node:null,
+    k==="food"?field("Shop",inp("f-shop",{value:b.shop||"",placeholder:"e.g. Tesco, JF Edwards"})):null,
     field(o.amt||"Amount (£)",inp("f-amt",{required:true,inputmode:"decimal",value:b.amount??"",placeholder:"0.00"})),
     field(o.date||"Bill date",inp("f-date",{type:"date",value:b.date||iso(today())})),
     field(o.period||"Period covered",inp("f-period",{value:b.period||"",placeholder:k==="food"?"e.g. Weekly shop":k==="other"?"e.g. TV licence, insurance":"e.g. December 2026"})),
@@ -1091,6 +1148,7 @@ function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file
     const data={kind:k,type:"bill",...(ocr?{items:ocr.items()}:{}),amount:need(num(v("f-amt")),"Enter the amount."),date:v("f-date")||iso(today()),period:v("f-period"),due:k==="food"?"":v("f-due"),notes:v("f-notes")};
     const who=isNew?v("f-who"):"", paid=isNew&&v("f-paid")?num(v("f-paid")):data.amount;
     if(isNew&&!who&&v("f-paid")) throw vErr("Say who paid, or clear the amount paid.");
+    if(k==="food"){ data.shop=v("f-shop"); data.pages=await ocr.pages(); }
     await rf.apply(data);
     if(!isNew){ await store.update("outgoings",b.id,data); return "Saved"; }
     data.ref="o"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -1099,6 +1157,7 @@ function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file
     return who?"Saved with payment":"Saved";
   }, isNew?null:async()=>{ for(const p of b.pays||[]) await store.remove("outgoings",p.id); await store.remove("outgoings",b.id); });
   rf.show();
+  const amtIn=document.getElementById("f-amt"); if(amtIn) amtIn.addEventListener("input",()=>{ amtIn.dataset.auto=""; });
 }
 function ogPayForm(k,b,p){ p=p||{};
   const left=b.left+(p.id?Number(p.amount)||0:0);
@@ -1168,6 +1227,7 @@ function expForm(e){ e=e||{};
 document.querySelectorAll("nav button[data-tab]").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.tab==="inventory"&&ui.tab==="inventory")ui.invRoom=""; if(b.dataset.tab==="bills"&&ui.tab==="bills")ui.billRoom="";ui.tab=b.dataset.tab;try{localStorage.setItem("sixt.tab",ui.tab)}catch(e){} try{history.replaceState(null,"","#"+ui.tab)}catch(e){} window.scrollTo(0,0); render();}));
 window.addEventListener("hashchange",()=>{const t=location.hash.slice(1); if(["inventory","bills","expenditure"].includes(t)){ui.tab=t;render();}});
 fab.addEventListener("click",()=>ui.tab==="inventory"?(ui.invRoom&&isMedArea(ui.invRoom)?medForm():invForm()):ui.tab==="bills"?(ui.billRoom==="gas"?toggleFabMenu():ui.billRoom==="emfood"?invForm({room:emFoodArea(),category:"Food"}):OG[ui.billRoom]?ogBillForm(ui.billRoom):billForm()):expForm());
+window.sixtApp={state,COLLS,local,DEFAULT_AREAS,render,setSync,toast};
 render(); connect();
 
 /* front door: greets the signed-in person and opens into the app */
@@ -1217,7 +1277,7 @@ render(); connect();
   const KEYS=["inventory","bills","expenses","areas","outgoings","gas"];
   document.getElementById("backup").addEventListener("click",()=>{
     const data={app:"SixT Home",version:2,exported:new Date().toISOString()};
-    KEYS.forEach(k=>{try{data[k]=JSON.parse(localStorage.getItem("sixt.data."+k)||"[]")}catch(e){data[k]=[]}});
+    KEYS.forEach(k=>{ if(window.sixtApp&&window.sixtApp.state[k]) data[k]=window.sixtApp.state[k]; else try{data[k]=JSON.parse(localStorage.getItem("sixt.data."+k)||"[]")}catch(e){data[k]=[]}});
     const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
     const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
     a.download="sixt-home-backup-"+new Date().toISOString().slice(0,10)+".json"; document.body.append(a); a.click(); a.remove();
@@ -1228,6 +1288,7 @@ render(); connect();
   fileIn.addEventListener("change",async()=>{
     const f=fileIn.files[0]; if(!f) return;
     try{ const data=JSON.parse(await f.text()); if(!KEYS.some(k=>Array.isArray(data[k]))) throw 0;
+      if(window.sixtRestore && await window.sixtRestore(data)){ fileIn.value=""; return; }
       KEYS.forEach(k=>{ if(Array.isArray(data[k])) localStorage.setItem("sixt.data."+k,JSON.stringify(data[k])); });
       location.reload();
     }catch(e){ alert("That file isn't a SixT Home backup."); }
