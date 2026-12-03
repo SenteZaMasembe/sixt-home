@@ -139,12 +139,13 @@ textarea{resize:vertical}
 .fab-menu svg{width:20px;height:20px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @keyframes pop{from{opacity:0;transform:scale(.9)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.fab-menu button,.fab-menu.closing button{animation:none}}
+
 .fab{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:6;box-shadow:0 6px 20px rgba(0,0,0,.18);border-radius:999px;padding:13px 20px}
 .notice{font-size:.85rem;background:var(--accent-soft);color:var(--fg);border-radius:8px;padding:10px 12px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .notice span{flex:1 1 220px}
 /* sheet */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:var(--surface);width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:18px max(16px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));max-height:90vh;overflow:auto}
+.sheet{background:var(--surface);width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:18px max(16px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));max-height:90vh;max-height:90dvh;overflow:auto;overscroll-behavior:contain}
 @media (min-width:600px){.scrim{align-items:center}.sheet{border-radius:16px}}
 .sheet h2{font-family:var(--font-display);margin:0 0 12px;font-size:1.2rem}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -193,6 +194,36 @@ textarea{resize:vertical}
 #door p{margin:0;color:rgba(255,255,255,.85);text-align:center;max-width:34ch;font-size:.92rem}
 #door .btn{padding:12px 28px;font-size:1rem;border-radius:999px;margin-top:4px}
 @media (prefers-reduced-motion:reduce){#door .scene,#door .lf{transition:none}}
+/* ---- fit every screen: small phones, big phones, tablets, laptops ---- */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.brand{flex-wrap:wrap;row-gap:2px}.brand h1{white-space:nowrap}
+@media (max-width:400px){
+  .brand{padding-block:10px 4px}.brand h1{font-size:1.2rem}.brand .sync{font-size:.72rem}
+  nav button{font-size:.84rem;white-space:normal;text-align:center;padding-inline:2px}
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:8px}
+  .tile{padding:12px 6px 10px}.tile .ti{width:40px;height:40px}
+  .stat .v{font-size:1.15rem}
+  .fab{padding:12px 16px}
+}
+@media (max-width:340px){.summary{grid-template-columns:1fr}.summary .stat:last-child{grid-column:auto}.ocr-item{grid-template-columns:auto 1fr 70px auto}}
+@media (min-width:700px){
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px}
+  .tile .ti{width:52px;height:52px}
+  .sheet{max-width:620px}
+}
+@media (min-width:1100px){
+  .wrap{max-width:1040px}
+  .summary{grid-template-columns:repeat(3,1fr)}
+  .fab,.fab-menu{right:max(16px,calc((100vw - 1040px)/2 + 16px))}
+  .sheet{max-width:680px}
+  main{padding-top:24px}
+}
+/* phones turned sideways: keep forms and the door usable on short screens */
+@media (max-height:500px) and (orientation:landscape){
+  header{position:static}
+  .sheet{max-height:96dvh;border-radius:12px}
+  .scrim{align-items:center}
+}
 .linkbtn{font:inherit;background:none;border:0;padding:0;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 </style>
 </head>
@@ -966,7 +997,7 @@ function ocrPanel(rf,existing){
       el("input",{value:r.name,"aria-label":"Item name",oninput:e=>{r.name=e.target.value}}),
       el("input",{value:Number(r.price).toFixed(2),inputmode:"decimal","aria-label":"Price",oninput:e=>{r.price=num(e.target.value);tally()}}),
       el("button",{type:"button",class:"x","aria-label":"Remove "+r.name,text:"×",onclick:()=>{rows.splice(i,1);draw()}}))),
-      rows.length?el("button",{type:"button",class:"btn small",text:"+ Add a line",onclick:()=>{rows.push({name:"",price:0,on:true});draw()}}):null); tally(); }
+      ...(rows.length?[el("button",{type:"button",class:"btn small",text:"+ Add a line",onclick:()=>{rows.push({name:"",price:0,on:true});draw()}})]:[])); tally(); }
   let found=null;
   function tally(){ const t=rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0);
     sum.textContent=rows.length?"Items add up to "+money(t)+(found!=null?" · receipt total "+money(found)+(Math.abs(t-found)>0.009?". "+money(Math.abs(t-found))+" doesn't match, so check the prices or add a missed line.":". All matched."):""):""; }
