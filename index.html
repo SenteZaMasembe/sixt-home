@@ -62,6 +62,16 @@ input,select,textarea{font:inherit;color:var(--fg);background:var(--surface);bor
 .pays{margin-top:6px;display:grid;gap:4px}
 .pay{font:inherit;font-size:.86rem;text-align:left;background:var(--accent-soft);border:0;border-radius:8px;padding:6px 9px;color:var(--fg);cursor:pointer}
 .row-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.months{display:grid;gap:12px}
+.month{border:1px solid var(--line);border-radius:14px;background:var(--surface);overflow:hidden}
+.month>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:14px 16px}
+.month>summary::-webkit-details-marker{display:none}
+.month>summary::before{content:"›";display:inline-block;transition:transform .2s;color:var(--muted);font-size:1.2rem;line-height:1}
+.month[open]>summary::before{transform:rotate(90deg)}
+.month .mn{font-family:var(--font-display);font-weight:600;font-size:1.05rem}
+.month .mm{color:var(--muted);font-size:.85rem;flex:1;min-width:0}
+.month .mt{font-weight:600;font-variant-numeric:tabular-nums}
+.month>.list{border:0;border-top:1px solid var(--line);border-radius:0;margin:0}
 .del{flex:none;background:none;border:0;color:var(--muted);padding:8px;margin:-4px -6px -4px 0;border-radius:8px;cursor:pointer;display:grid;place-items:center}
 .del:hover,.del:focus-visible{color:var(--bad);background:var(--bad-soft)}
 .del svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -1148,7 +1158,7 @@ function renderOutgoing(k){
     stat("Still to pay",money(owed),open?open+(open===1?" "+o.noun:" unpaid"):"Nothing outstanding"),
     stat("Paid, last 12 months",money(Object.values(byWho).reduce((n,x)=>n+x,0)),whoT||"No payments yet")));
   if(!bills.length){ view.append(el("div",{class:"list"},el("div",{class:"empty",text:"Nothing here yet. Tap “"+o.add+"” to upload a photo, PDF or screenshot and log who paid."}))); return; }
-  view.append(el("div",{class:"list"},bills.map(b=>{
+  const rowOf=b=>{
     const due=b.due&&b.left>0?parse(b.due):null, late=due&&due<today();
     const st=b.left<=0?pill("ok","Paid"):b.paid>0?pill(late?"bad":"warn",money(b.left)+" left"):pill(late?"bad":"warn",late?"Overdue":"Unpaid");
     const has=b.receiptId||b.receiptData;
@@ -1164,6 +1174,20 @@ function renderOutgoing(k){
         ...(Array.isArray(b.pages)?b.pages:[]).map((pg,i)=>el("button",{class:"btn small",onclick:()=>openReceipt(pg),text:"Part "+(i+2)})),
         el("button",{class:"btn small",onclick:()=>ogBillForm(k,b),text:"Edit"}))),
       el("div",{class:"amt",text:money(b.amount)}),delBtn(k==="food"?(b.shop?"the "+b.shop+" shop":"this food shop"):"this "+OG[k].noun,delOgBill(b),b.pays.length?"Its payments are deleted too.":""));
+  };
+  if(k!=="food"){ view.append(el("div",{class:"list"},bills.map(rowOf))); return; }
+  // Food: one panel per month-year, filed by the month the shop was paid in (its shop date while unpaid)
+  const paidOn=b=>{ const d=b.pays.map(p=>p.date).filter(Boolean).sort(); return d.length?d[0]:b.date; };
+  const groups={}; bills.forEach(b=>{ const m=String(paidOn(b)||iso(today())).slice(0,7); (groups[m]=groups[m]||[]).push(b); });
+  const months=Object.keys(groups).sort().reverse();
+  if(!ui.foodOpen) ui.foodOpen=new Set([months[0]]);
+  view.append(el("div",{class:"months"},months.map(m=>{
+    const list=groups[m].sort((a,b)=>String(paidOn(b)).localeCompare(String(paidOn(a))));
+    const tot=list.reduce((n,b)=>n+(Number(b.amount)||0),0), left=list.reduce((n,b)=>n+b.left,0);
+    const [y,mo]=m.split("-").map(Number); const name=new Date(y,mo-1,1).toLocaleDateString("en-GB",{month:"long",year:"numeric"});
+    return el("details",{class:"month",open:ui.foodOpen.has(m),ontoggle:e=>{ e.target.open?ui.foodOpen.add(m):ui.foodOpen.delete(m); }},
+      el("summary",null,el("span",{class:"mn",text:name}),el("span",{class:"mm",text:list.length+(list.length===1?" shop":" shops")+(left>0?" · "+money(left)+" unpaid":"")}),el("span",{class:"mt",text:money(tot)})),
+      el("div",{class:"list"},list.map(rowOf)));
   })));
 }
 function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file||o.name+" bill (photo, PDF or screenshot)");
