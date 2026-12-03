@@ -62,6 +62,15 @@ input,select,textarea{font:inherit;color:var(--fg);background:var(--surface);bor
 .pays{margin-top:6px;display:grid;gap:4px}
 .pay{font:inherit;font-size:.86rem;text-align:left;background:var(--accent-soft);border:0;border-radius:8px;padding:6px 9px;color:var(--fg);cursor:pointer}
 .row-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.del{flex:none;background:none;border:0;color:var(--muted);padding:8px;margin:-4px -6px -4px 0;border-radius:8px;cursor:pointer;display:grid;place-items:center}
+.del:hover,.del:focus-visible{color:var(--bad);background:var(--bad-soft)}
+.del svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pay-wrap{display:flex;gap:4px;align-items:center}.pay-wrap .pay{flex:1}
+.confirm{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:16px}
+.confirm .box{background:var(--surface);color:var(--fg);border-radius:16px;padding:18px;max-width:360px;width:100%;display:grid;gap:10px;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.confirm h2{margin:0;font-family:var(--font-display);font-size:1.15rem;overflow-wrap:anywhere}
+.confirm p{margin:0;color:var(--muted);font-size:.9rem}
+.confirm .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}
 .area-top{display:grid;gap:8px;margin-bottom:14px}
 .back{justify-self:start;font:inherit;font-weight:600;background:none;border:0;padding:4px 0;color:var(--accent);cursor:pointer}
 .area-h .ti.big{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--accent);color:var(--accent-fg);flex:none}
@@ -510,6 +519,7 @@ const AREA_ICONS={
   borrow:'<path d="M7 17L17 7M9 7h8v8"/>',
   bank:'<path d="M3 10l9-6 9 6M5 10v8M19 10v8M9.5 10v8M14.5 10v8M3 20h18"/>',
   camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
   wifi:'<path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2"/>'
 };
 const ICON_CHOICES=["box","medicine","shed","loft","tools","garden","kitchen","clothes","car"];
@@ -569,7 +579,8 @@ function itemRow(i,showArea){
     el("div",{class:"qty"},
       el("button",{"aria-label":"Decrease "+i.name,onclick:()=>store.update("inventory",i.id,{qty:Math.max(0,(Number(i.qty)||0)-1)}).catch(fail),text:"−"}),
       el("span",{text:String(Number(i.qty)||0)}),
-      el("button",{"aria-label":"Increase "+i.name,onclick:()=>store.update("inventory",i.id,{qty:(Number(i.qty)||0)+1}).catch(fail),text:"+"})));
+      el("button",{"aria-label":"Increase "+i.name,onclick:()=>store.update("inventory",i.id,{qty:(Number(i.qty)||0)+1}).catch(fail),text:"+"})),
+    delBtn(i.name||"this item",()=>store.remove("inventory",i.id)));
 }
 function renderInventory(){
   const items=state.inventory.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
@@ -659,7 +670,8 @@ function renderBills(){
         el("div",{class:"t"},b.name||"Untitled"," ",pill(s.cls,s.t)," ",paidRecently&&b.freq!=="once"?pill("ok","Paid this month"):null," ",b.example?pill("ex","Example"):null),
         el("div",{class:"m",text:meta})),
       el("div",{class:"amt"},money(b.amount),el("div",null,canPay?el("button",{class:"btn small primary",onclick:()=>payForm(b),text:"Mark paid"}):
-        el("button",{class:"btn small",onclick:()=>store.update("bills",b.id,{paid:false}).catch(fail),text:"Undo"}))));
+        el("button",{class:"btn small",onclick:()=>store.update("bills",b.id,{paid:false}).catch(fail),text:"Undo"}))),
+      delBtn(b.name||"this bill",()=>store.remove("bills",b.id)));
   })));
 }
 
@@ -696,9 +708,22 @@ function renderExpenditure(){
     el("div",{class:"main",role:"button",tabindex:"0",onclick:()=>expForm(e),onkeydown:ev=>{if(ev.key==="Enter")expForm(e)}},
       el("div",{class:"t"},e.desc||"Untitled"," ",e.example?pill("ex","Example"):null),
       el("div",{class:"m",text:[fmtDate(e.date),e.category,e.method].filter(Boolean).join(" · ")})),
-    el("div",{class:"amt",text:money(e.amount)})))));
+    el("div",{class:"amt",text:money(e.amount)}),delBtn(e.desc||"this entry",()=>store.remove("expenses",e.id))))));
 }
 
+/* ---------- deleting: every list has a bin button, and nothing is deleted without asking ---------- */
+function confirmDelete(what,fn,extra){
+  const close=()=>{ box.remove(); document.removeEventListener("keydown",esc); };
+  const esc=e=>{ if(e.key==="Escape") close(); };
+  const go=el("button",{type:"button",class:"btn danger",text:"Delete",onclick:async()=>{ go.disabled=true; try{ await fn(); close(); toast("Deleted"); }catch(e){ close(); fail(e); } }});
+  const box=el("div",{class:"confirm",role:"alertdialog","aria-modal":"true","aria-label":"Delete "+what,onclick:e=>{ if(e.target===box) close(); }},
+    el("div",{class:"box"},el("h2",{text:"Delete "+what+"?"}),el("p",{text:(extra?extra+" ":"")+"This can't be undone."+(mode==="cloud"?" It's removed for everyone in the household.":"")}),
+      el("div",{class:"acts"},el("button",{type:"button",class:"btn",text:"Cancel",onclick:close}),go)));
+  document.body.append(box); document.addEventListener("keydown",esc); go.focus();
+}
+function delBtn(what,fn,extra){ return el("button",{type:"button",class:"del","aria-label":"Delete "+what,title:"Delete",onclick:e=>{ e.stopPropagation(); confirmDelete(what,fn,extra); }},iconSvg("trash")); }
+const delGasBorrow=b=>async()=>{ for(const r of state.gas.filter(r=>r.type==="repay"&&r.borrowId===b.id)) await store.remove("gas",r.id); await store.remove("gas",b.id); };
+const delOgBill=b=>async()=>{ for(const p of b.pays||[]) await store.remove("outgoings",p.id); await store.remove("outgoings",b.id); };
 /* ---------- forms ---------- */
 const root=document.getElementById("sheet-root");
 function closeSheet(){root.replaceChildren(); fab.focus({preventScroll:true});}
@@ -719,8 +744,7 @@ function inp(id,attrs){return el("input",{id,...attrs})}
 function sheet(title,fields,onSave,onDelete){
   const form=el("form",{class:"sheet",role:"dialog","aria-modal":"true","aria-label":title});
   let armed=false;
-  const del=onDelete?el("button",{type:"button",class:"btn danger",text:"Delete",onclick:async()=>{
-    if(!armed){armed=true;del.textContent="Tap again to delete";return;} try{await onDelete();closeSheet();toast("Deleted")}catch(e){fail(e)}}}):null;
+  const del=onDelete?el("button",{type:"button",class:"btn danger",text:"Delete",onclick:()=>confirmDelete(/^Edit /.test(title)?"this "+title.replace(/^Edit /,""):"this entry",async()=>{ await onDelete(); closeSheet(); })}):null;
   form.append(el("h2",{text:title}),el("div",{class:"fields"},fields),
     el("div",{class:"actions"},del,el("span",{class:"sp"}),el("button",{type:"button",class:"btn",text:"Cancel",onclick:closeSheet}),el("button",{type:"submit",class:"btn primary",text:"Save"})));
   form.addEventListener("submit",async e=>{e.preventDefault(); const sb=form.querySelector("[type=submit]"); sb.disabled=true;
@@ -846,7 +870,7 @@ function renderGas(){
     return el("div",{class:"row"},el("div",{class:"main",role:"button",tabindex:"0",onclick:()=>topupForm(t),onkeydown:e=>{if(e.key==="Enter")topupForm(t)}},
       el("div",{class:"t"},fmtDate(t.date)," ",(t.receiptId||t.receiptData)?pill("n","Receipt"):null),
       el("div",{class:"m",text:[before!=null?"Meter "+money(before)+" → "+money(before+(Number(t.amount)||0)):null,t.who?"by "+t.who:null,t.notes].filter(Boolean).join(" · ")})),
-      el("div",{class:"amt",text:"+"+money(t.amount)}));
+      el("div",{class:"amt",text:"+"+money(t.amount)}),delBtn("the "+fmtDate(t.date)+" top-up",()=>store.remove("gas",t.id)));
   }):el("div",{class:"empty",text:"No top-ups yet. Tap + then “Top up” each time you add credit."})));
   // borrowing
   view.append(el("div",{class:"group-h"},el("span",{text:"Borrowing log"}),el("span",{text:borrows.length+(borrows.length===1?" entry":" entries")})));
@@ -855,14 +879,15 @@ function renderGas(){
     el("div",{class:"main",role:"button",tabindex:"0",onclick:()=>borrowForm(b),onkeydown:e=>{if(e.key==="Enter")borrowForm(b)}},
       el("div",{class:"t"},b.who||"Someone"," ",b.owed>0?pill(b.due&&parse(b.due)<today()?"bad":"warn",b.owed<(Number(b.amount)||0)?money(b.owed)+" left to repay":"Outstanding"):pill("ok","Repaid")),
       el("div",{class:"m",text:[fmtDate(b.date),b.reason,b.due&&b.owed>0?"repay by "+fmtDate(b.due):null].filter(Boolean).join(" · ")})),
-    el("div",{class:"amt"},"−"+money(b.amount),b.owed>0?el("div",null,el("button",{class:"btn small primary",onclick:()=>repayForm(b),text:"Repay"})):null)))
+    el("div",{class:"amt"},"−"+money(b.amount),b.owed>0?el("div",null,el("button",{class:"btn small primary",onclick:()=>repayForm(b),text:"Repay"})):null),
+    delBtn((b.who||"this")+"'s borrowing",delGasBorrow(b),b.repaid?"Its repayments are deleted too.":"")))
     :el("div",{class:"empty",text:"Nothing borrowed. Tap + then “Borrow” to log money taken from the gas bank."})));
   // deposits
   view.append(el("div",{class:"group-h"},el("span",{text:"Added to the bank"}),el("span",{text:deps.length+(deps.length===1?" entry":" entries")})));
   view.append(el("div",{class:"list"},deps.length?deps.map(d=>el("div",{class:"row"},
     el("div",{class:"main",role:"button",tabindex:"0",onclick:()=>depositForm(d),onkeydown:e=>{if(e.key==="Enter")depositForm(d)}},
       el("div",{class:"t",text:d.who?d.who:"Added to bank"}),el("div",{class:"m",text:[fmtDate(d.date),d.notes].filter(Boolean).join(" · ")})),
-    el("div",{class:"amt",text:"+"+money(d.amount)}))):el("div",{class:"empty",text:"Tap + then “Add to bank” with the money you put aside for gas, so the balance is right."})));
+    el("div",{class:"amt",text:"+"+money(d.amount)}),delBtn("this "+money(d.amount)+" added to the bank",()=>store.remove("gas",d.id)))):el("div",{class:"empty",text:"Tap + then “Add to bank” with the money you put aside for gas, so the balance is right."})));
 }
 async function saveHeat(e,data){ if(e.id){ await store.update("gas",e.id,data);} else await store.add("gas",data); }
 function topupForm(e){ e=e||{}; const rf=receiptField(e);
@@ -949,7 +974,7 @@ function renderEmFood(){
     const meta=[i.boughtBy?"Bought by "+i.boughtBy:null,i.boughtOn?fmtDate(i.boughtOn):null,i.notes].filter(Boolean).join(" · ");
     return el("div",{class:"row"},el("div",{class:"main",role:"button",tabindex:"0",onclick:()=>invForm(i),onkeydown:e=>{if(e.key==="Enter")invForm(i)}},
       el("div",{class:"t"},i.name||"Untitled"," ",ex?pill(ex.cls,ex.t):null),meta?el("div",{class:"m",text:meta}):null),
-      el("div",{class:"amt"},i.cost?money(i.cost):"",el("div",{class:"m",text:"× "+(Number(i.qty)||0)}))); })));
+      el("div",{class:"amt"},i.cost?money(i.cost):"",el("div",{class:"m",text:"× "+(Number(i.qty)||0)})),delBtn(i.name||"this item",()=>store.remove("inventory",i.id),"It's removed from the Outdoor Box in Inventory too.")); })));
 }
 /* ---------- receipt reader (Food): reads the receipt photo on the phone, no data leaves the device ---------- */
 let ocrLib=null;
@@ -1040,20 +1065,28 @@ function ocrPanel(rf,existing,extra){
   const pages=[];            // extra photos taken with "Capture more"
   const keptPages=(extra||[]).slice();  // extra photos already saved with this shop
   const status=el("div",{class:"ocr-s"}), list=el("div",{class:"ocr-list"}), sum=el("div",{class:"ocr-s"}), thumbs=el("div",{class:"ocr-thumbs"});
+  const hint=el("div",{class:"ocr-s",text:"Take a photo and tap “Read items from receipt”, or tap “Type items in” to add them one line at a time: item name, then price, then Enter for the next line."});
   const btn=el("button",{type:"button",class:"btn small",text:rows.length?"Read again":"Read items from receipt"});
   const more=el("input",{type:"file",accept:"image/*",capture:"environment",hidden:true});
   const moreBtn=el("button",{type:"button",class:"btn small",onclick:()=>more.click()},iconSvg("camera")," Capture more");
-  const addLine=el("button",{type:"button",class:"btn small",text:"+ Add an item",onclick:()=>{rows.push({name:"",price:0,on:true});draw();const ins=list.querySelectorAll(".ocr-item input:not([type=checkbox])");if(ins.length>1)ins[ins.length-2].focus()}});
+  function newLine(){ rows.push({name:"",price:"",on:true}); draw(); const names=list.querySelectorAll('.ocr-item input[aria-label="Item name"]'); if(names.length) names[names.length-1].focus(); }
+  const addLine=el("button",{type:"button",class:"btn small",text:"+ Add an item",onclick:newLine});
+  const typeIn=el("button",{type:"button",class:"btn small",text:"Type items in",onclick:()=>{ if(!rows.length) newLine(); else newLine(); }});
   function draw(){ list.replaceChildren(...rows.map((r,i)=>el("div",{class:"ocr-item"},
-      el("input",{type:"checkbox",checked:r.on,"aria-label":"Keep "+(r.name||"item"),onchange:e=>{r.on=e.target.checked;tally()}}),
-      el("input",{value:r.name,placeholder:"Item","aria-label":"Item name",oninput:e=>{r.name=e.target.value}}),
-      el("input",{value:Number(r.price).toFixed(2),inputmode:"decimal","aria-label":"Price",oninput:e=>{r.price=num(e.target.value);tally()}}),
-      el("button",{type:"button",class:"x","aria-label":"Remove "+(r.name||"item"),text:"×",onclick:()=>{rows.splice(i,1);draw()}})))); tally(); drawThumbs(); }
+      el("input",{type:"checkbox",checked:r.on,"aria-label":"Keep "+(r.name||"item"),onchange:e=>{r.on=e.target.checked;tally();autoTotal()}}),
+      el("input",{value:r.name,placeholder:"Item name","aria-label":"Item name",enterkeyhint:"next",oninput:e=>{r.name=e.target.value},onkeydown:e=>{ if(e.key==="Enter"){ e.preventDefault(); e.target.nextElementSibling.focus(); } }}),
+      el("input",{value:r.price===""?"":Number(r.price).toFixed(2),placeholder:"£0.00",inputmode:"decimal","aria-label":"Price",enterkeyhint:"next",oninput:e=>{r.price=num(e.target.value);tally();autoTotal()},
+        onkeydown:e=>{ if(e.key==="Enter"){ e.preventDefault(); if(i===rows.length-1) newLine(); else { const n=list.querySelectorAll('.ocr-item input[aria-label="Item name"]')[i+1]; if(n) n.focus(); } } }}),
+      el("button",{type:"button",class:"x","aria-label":"Remove "+(r.name||"item"),text:"×",onclick:()=>{rows.splice(i,1);draw();autoTotal()}})))); tally(); drawThumbs();
+    hint.hidden=rows.length>0; addLine.hidden=!rows.length; typeIn.hidden=rows.length>0; }
   function drawThumbs(){ const all=[...keptPages.map((p,i)=>({src:receiptUrl(p),rm:()=>{keptPages.splice(i,1);drawThumbs()},open:()=>openReceipt(p)})),
       ...pages.map((f,i)=>({src:URL.createObjectURL(f),rm:()=>{pages.splice(i,1);drawThumbs()}}))];
     thumbs.replaceChildren(...all.map((p,i)=>el("div",{class:"ocr-thumb"},el("img",{src:p.src,alt:"Extra receipt photo "+(i+2),onclick:p.open||null}),el("button",{type:"button",class:"x","aria-label":"Remove photo "+(i+2),text:"×",onclick:p.rm}))));
     thumbs.hidden=!all.length; }
   let found=null;
+  // keep "Total spent" in step with the items while it hasn't been typed by hand
+  function autoTotal(){ const amt=document.getElementById("f-amt"); if(!amt||found!=null) return; if(amt.value&&amt.dataset.auto!=="1") return;
+    const t=rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0); amt.value=t?t.toFixed(2):""; amt.dataset.auto="1"; }
   const rawPre=el("pre",{style:"white-space:pre-wrap;font-size:.75rem;max-height:200px;overflow:auto;margin:6px 0 0"});
   const raw=el("details",{class:"items-d",hidden:true},el("summary",{text:"Show what it read"}),rawPre);
   function tally(){ const t=rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0);
@@ -1070,16 +1103,17 @@ function ocrPanel(rf,existing,extra){
       if(!append){ const shop=document.getElementById("f-shop"); if(shop&&!shop.value){ const g=guessShop(text); if(g) shop.value=g; } }
       status.textContent=add.length?(append?"Added "+add.length+" more items. ":"Found "+add.length+" items. ")+"Check them, edit or untick anything wrong. Use “Capture more” for the next part of a long receipt.":"Couldn't find any items in that photo. Try a flatter, brighter photo that fills the screen.";
       raw.hidden=!text.trim(); rawPre.textContent=(rawPre.textContent&&append?rawPre.textContent+"\n\n--- next part ---\n\n":"")+text.trim();
-      const amt=document.getElementById("f-amt"); if(amt&&(!amt.value||amt.dataset.auto==="1")&&(found!=null||rows.length)){ amt.value=(found!=null?found:rows.filter(x=>x.on).reduce((n,x)=>n+x.price,0)).toFixed(2); amt.dataset.auto="1"; }
+      const amt=document.getElementById("f-amt"); if(amt&&(!amt.value||amt.dataset.auto==="1")&&(found!=null||rows.length)){ amt.value=(found!=null?found:rows.filter(x=>x.on).reduce((n,x)=>n+(Number(x.price)||0),0)).toFixed(2); amt.dataset.auto="1"; }
       draw();
     }catch(e){ status.textContent=navigator.onLine?"The receipt reader couldn't start here.":"The receipt reader needs signal the first time you use it."; }
     btn.disabled=moreBtn.disabled=false; btn.textContent="Read again"; }
   btn.addEventListener("click",()=>{ const img=rf.image(); if(!img){ toast("Take a photo of the receipt first."); return; } found=null; rawPre.textContent=""; read(img,false); });
   more.addEventListener("change",()=>{ const f=more.files[0]; more.value=""; if(!f) return; pages.push(f); drawThumbs(); read(f,true); });
   draw();
-  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items on the receipt (optional)"}),btn),
-      status,list,el("div",{class:"ocr-tools"},addLine,moreBtn,more),thumbs,sum,raw),
+  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items (optional)"}),btn),
+      hint,status,list,el("div",{class:"ocr-tools"},addLine,typeIn,moreBtn,more),thumbs,sum,raw),
     items:()=>rows.filter(r=>r.on&&String(r.name).trim()).map(r=>({name:String(r.name).trim(),price:Number(r.price)||0})),
+    blankTotal:()=>rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0),
     async pages(){ const out=keptPages.slice(); for(const f of pages){ toast("Saving receipt photos…"); out.push(await saveReceipt(f)); } return out; }};
 }
 /* ---------- outgoings: gas, electricity, council tax, food, rent, broadband — bill (photo, PDF or screenshot) and who paid what ---------- */
@@ -1121,12 +1155,13 @@ function renderOutgoing(k){
       el("div",{class:"m",text:[(k==="food"?"":"Dated ")+fmtDate(b.date),b.due?"due "+fmtDate(b.due):null,b.notes].filter(Boolean).join(" · ")}),
       Array.isArray(b.items)&&b.items.length?el("details",{class:"items-d"},el("summary",{text:b.items.length+(b.items.length===1?" item":" items")+" on the receipt"}),
         el("ul",null,b.items.map(it=>el("li",null,el("span",{text:it.name}),el("span",{text:money(it.price)}))))):null,
-      b.pays.length?el("div",{class:"pays"},b.pays.map(p=>el("button",{class:"pay",onclick:()=>ogPayForm(k,b,p),"aria-label":"Edit payment by "+(p.who||"someone")},(p.who||"Someone")+" paid "+money(p.amount)+" on "+fmtDate(p.date)))):null,
+      b.pays.length?el("div",{class:"pays"},b.pays.map(p=>el("div",{class:"pay-wrap"},el("button",{class:"pay",onclick:()=>ogPayForm(k,b,p),"aria-label":"Edit payment by "+(p.who||"someone")},(p.who||"Someone")+" paid "+money(p.amount)+" on "+fmtDate(p.date)),
+        delBtn((p.who||"this")+"'s "+money(p.amount)+" payment",()=>store.remove("outgoings",p.id))))):null,
       el("div",{class:"row-actions"},b.left>0?el("button",{class:"btn small primary",onclick:()=>ogPayForm(k,b),text:"Add payment"}):null,
         has?el("button",{class:"btn small",onclick:()=>openReceipt(b),text:k==="food"?"View receipt":"View bill"}):null,
         ...(Array.isArray(b.pages)?b.pages:[]).map((pg,i)=>el("button",{class:"btn small",onclick:()=>openReceipt(pg),text:"Part "+(i+2)})),
         el("button",{class:"btn small",onclick:()=>ogBillForm(k,b),text:"Edit"}))),
-      el("div",{class:"amt",text:money(b.amount)}));
+      el("div",{class:"amt",text:money(b.amount)}),delBtn(k==="food"?(b.shop?"the "+b.shop+" shop":"this food shop"):"this "+OG[k].noun,delOgBill(b),b.pays.length?"Its payments are deleted too.":""));
   })));
 }
 function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file||o.name+" bill (photo, PDF or screenshot)");
@@ -1145,7 +1180,8 @@ function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file
     isNew?field("Amount they paid (£)",inp("f-paid",{inputmode:"decimal",placeholder:"All of it if blank"})):null,
     isNew?field("Paid on",inp("f-paydate",{type:"date",value:iso(today())})):null
   ].filter(Boolean),async()=>{
-    const data={kind:k,type:"bill",...(ocr?{items:ocr.items()}:{}),amount:need(num(v("f-amt")),"Enter the amount."),date:v("f-date")||iso(today()),period:v("f-period"),due:k==="food"?"":v("f-due"),notes:v("f-notes")};
+    if(ocr&&!v("f-amt")&&ocr.blankTotal()) document.getElementById("f-amt").value=ocr.blankTotal().toFixed(2);
+    const data={kind:k,type:"bill",...(ocr?{items:ocr.items()}:{}),amount:need(num(v("f-amt")),k==="food"?"Enter the total, or add items with prices.":"Enter the amount."),date:v("f-date")||iso(today()),period:v("f-period"),due:k==="food"?"":v("f-due"),notes:v("f-notes")};
     const who=isNew?v("f-who"):"", paid=isNew&&v("f-paid")?num(v("f-paid")):data.amount;
     if(isNew&&!who&&v("f-paid")) throw vErr("Say who paid, or clear the amount paid.");
     if(k==="food"){ data.shop=v("f-shop"); data.pages=await ocr.pages(); }
