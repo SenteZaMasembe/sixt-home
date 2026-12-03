@@ -166,6 +166,7 @@ textarea{resize:vertical}
 .ff-pick input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .cam-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .ocr{border:1px dashed var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}
+.ocr .ocr-s:empty,.ocr .ocr-list:empty,.ocr .ocr-tools:not(:has(> .btn:not([hidden]))){display:none}
 .ocr .ocr-h{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .ocr .ocr-s{font-size:.82rem;color:var(--muted)}
 .ocr-list{display:grid;gap:6px}
@@ -518,6 +519,7 @@ const AREA_ICONS={
   tin:'<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6"/><path d="M5 10.5c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
   borrow:'<path d="M7 17L17 7M9 7h8v8"/>',
   bank:'<path d="M3 10l9-6 9 6M5 10v8M19 10v8M9.5 10v8M14.5 10v8M3 20h18"/>',
+  pencil:'<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>',
   camera:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
   wifi:'<path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.2"/>'
@@ -1065,20 +1067,20 @@ function ocrPanel(rf,existing,extra){
   const pages=[];            // extra photos taken with "Capture more"
   const keptPages=(extra||[]).slice();  // extra photos already saved with this shop
   const status=el("div",{class:"ocr-s"}), list=el("div",{class:"ocr-list"}), sum=el("div",{class:"ocr-s"}), thumbs=el("div",{class:"ocr-thumbs"});
-  const hint=el("div",{class:"ocr-s",text:"Take a photo and tap “Read items from receipt”, or tap “Type items in” to add them one line at a time: item name, then price, then Enter for the next line."});
+  const hint=el("div",{class:"ocr-s",text:"Add each item and its price yourself, one line at a time, or take a photo of the receipt and let the app read it."});
   const btn=el("button",{type:"button",class:"btn small",text:rows.length?"Read again":"Read items from receipt"});
   const more=el("input",{type:"file",accept:"image/*",capture:"environment",hidden:true});
   const moreBtn=el("button",{type:"button",class:"btn small",onclick:()=>more.click()},iconSvg("camera")," Capture more");
   function newLine(){ rows.push({name:"",price:"",on:true}); draw(); const names=list.querySelectorAll('.ocr-item input[aria-label="Item name"]'); if(names.length) names[names.length-1].focus(); }
   const addLine=el("button",{type:"button",class:"btn small",text:"+ Add an item",onclick:newLine});
-  const typeIn=el("button",{type:"button",class:"btn small",text:"Type items in",onclick:()=>{ if(!rows.length) newLine(); else newLine(); }});
+  const typeIn=el("button",{type:"button",class:"btn primary",onclick:newLine},iconSvg("pencil")," Add items by hand");
   function draw(){ list.replaceChildren(...rows.map((r,i)=>el("div",{class:"ocr-item"},
       el("input",{type:"checkbox",checked:r.on,"aria-label":"Keep "+(r.name||"item"),onchange:e=>{r.on=e.target.checked;tally();autoTotal()}}),
       el("input",{value:r.name,placeholder:"Item name","aria-label":"Item name",enterkeyhint:"next",oninput:e=>{r.name=e.target.value},onkeydown:e=>{ if(e.key==="Enter"){ e.preventDefault(); e.target.nextElementSibling.focus(); } }}),
       el("input",{value:r.price===""?"":Number(r.price).toFixed(2),placeholder:"£0.00",inputmode:"decimal","aria-label":"Price",enterkeyhint:"next",oninput:e=>{r.price=num(e.target.value);tally();autoTotal()},
         onkeydown:e=>{ if(e.key==="Enter"){ e.preventDefault(); if(i===rows.length-1) newLine(); else { const n=list.querySelectorAll('.ocr-item input[aria-label="Item name"]')[i+1]; if(n) n.focus(); } } }}),
       el("button",{type:"button",class:"x","aria-label":"Remove "+(r.name||"item"),text:"×",onclick:()=>{rows.splice(i,1);draw();autoTotal()}})))); tally(); drawThumbs();
-    hint.hidden=rows.length>0; addLine.hidden=!rows.length; typeIn.hidden=rows.length>0; }
+    hint.hidden=rows.length>0; addLine.hidden=!rows.length; typeIn.hidden=rows.length>0; moreBtn.hidden=!rows.length; }
   function drawThumbs(){ const all=[...keptPages.map((p,i)=>({src:receiptUrl(p),rm:()=>{keptPages.splice(i,1);drawThumbs()},open:()=>openReceipt(p)})),
       ...pages.map((f,i)=>({src:URL.createObjectURL(f),rm:()=>{pages.splice(i,1);drawThumbs()}}))];
     thumbs.replaceChildren(...all.map((p,i)=>el("div",{class:"ocr-thumb"},el("img",{src:p.src,alt:"Extra receipt photo "+(i+2),onclick:p.open||null}),el("button",{type:"button",class:"x","aria-label":"Remove photo "+(i+2),text:"×",onclick:p.rm}))));
@@ -1110,8 +1112,8 @@ function ocrPanel(rf,existing,extra){
   btn.addEventListener("click",()=>{ const img=rf.image(); if(!img){ toast("Take a photo of the receipt first."); return; } found=null; rawPre.textContent=""; read(img,false); });
   more.addEventListener("change",()=>{ const f=more.files[0]; more.value=""; if(!f) return; pages.push(f); drawThumbs(); read(f,true); });
   draw();
-  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items (optional)"}),btn),
-      hint,status,list,el("div",{class:"ocr-tools"},addLine,typeIn,moreBtn,more),thumbs,sum,raw),
+  return {node:el("div",{class:"full ocr"},el("div",{class:"ocr-h"},el("strong",{text:"Items bought (optional)"})),
+      hint,el("div",{class:"ocr-tools"},typeIn,btn),status,list,el("div",{class:"ocr-tools"},addLine,moreBtn,more),thumbs,sum,raw),
     items:()=>rows.filter(r=>r.on&&String(r.name).trim()).map(r=>({name:String(r.name).trim(),price:Number(r.price)||0})),
     blankTotal:()=>rows.filter(r=>r.on).reduce((n,r)=>n+(Number(r.price)||0),0),
     async pages(){ const out=keptPages.slice(); for(const f of pages){ toast("Saving receipt photos…"); out.push(await saveReceipt(f)); } return out; }};
@@ -1167,9 +1169,9 @@ function renderOutgoing(k){
 function ogBillForm(k,b){ b=b||{}; const o=OG[k]; const rf=receiptField(b,o.file||o.name+" bill (photo, PDF or screenshot)");
   const isNew=!b.id; const ocr=k==="food"?ocrPanel(rf,b.items,b.pages):null;
   sheet(isNew?o.add:"Edit "+o.noun,[
+    k==="food"?field("Shop",inp("f-shop",{value:b.shop||"",placeholder:"e.g. Tesco, JF Edwards"}),true):null,
     ...rf.nodes,
     ocr?ocr.node:null,
-    k==="food"?field("Shop",inp("f-shop",{value:b.shop||"",placeholder:"e.g. Tesco, JF Edwards"})):null,
     field(o.amt||"Amount (£)",inp("f-amt",{required:true,inputmode:"decimal",value:b.amount??"",placeholder:"0.00"})),
     field(o.date||"Bill date",inp("f-date",{type:"date",value:b.date||iso(today())})),
     field(o.period||"Period covered",inp("f-period",{value:b.period||"",placeholder:k==="food"?"e.g. Weekly shop":k==="other"?"e.g. TV licence, insurance":"e.g. December 2026"})),
