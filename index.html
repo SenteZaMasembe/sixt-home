@@ -1195,7 +1195,7 @@ function renderOutgoing(k){
   view.append(el("div",{class:"area-top"},
     el("button",{class:"back",onclick:()=>{ui.billRoom="";window.scrollTo(0,0);render()},"aria-label":"Back to outgoings"},"‹ Outgoings"),
     el("div",{class:"area-h"},el("span",{class:"ti big"},iconSvg(o.icon)),el("h2",{text:o.name}))));
-  view.append(el("div",{class:"summary"},
+  if(k!=="food") view.append(el("div",{class:"summary"},
     stat("Latest",latest?money(latest.amount):"None yet",latest?[latest.period||fmtDate(latest.date),latest.left>0?money(latest.left)+" still to pay":"Paid in full"].join(" · "):"Add your first "+o.noun),
     stat("Still to pay",money(owed),open?open+(open===1?" "+o.noun:" unpaid"):"Nothing outstanding"),
     stat("Paid, last 12 months",money(Object.values(byWho).reduce((n,x)=>n+x,0)),whoT||"No payments yet")));
